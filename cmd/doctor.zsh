@@ -1076,6 +1076,12 @@ doctor_check_backup_seconds() {
   local age="$1" shown="$2"
   if [[ "$age" != <-> ]] || (( age < DOCTOR_BACKUP_WARN_SECS )); then
     doc_pass "Last backup: ${shown}"
+  elif tm_running "$(state_get destination_id)"; then
+    # Old, but being made good right now: a warning, so the background agent
+    # does not put up a dialog about a problem that is already going away.
+    # Seen live: the first backup after #35's outage.
+    doc_warn "No completed backup for $(doctor_duration "$age"); one to the appliance is running now." \
+      "This clears when it completes. tmbox status shows how it is getting on."
   elif (( age < DOCTOR_BACKUP_FAIL_SECS )); then
     doc_warn "Last backup: ${shown}" \
       "If this Mac has been on and connected, the checks above say what is in the way."

@@ -187,11 +187,21 @@ $fact")"
 }
 
 test_the_age_from_the_share_is_judged_like_the_macs_own() {
+  # This Mac may be running a real backup; the answer must not depend on it.
+  tm_running() { return 1 }
   _reset; doctor_check_backup_seconds 3600 "x" >/dev/null
   assert_eq 0 $(( DOCTOR_FAILED + DOCTOR_WARNED ))
   _reset; doctor_check_backup_seconds $(( 8 * 86400 )) "x" >/dev/null
   assert_eq 1 $DOCTOR_FAILED
   assert_contains "${DOCTOR_FAILURES[*]}" "No backup for 8 days" "the title the dialog shows"
+
+  # The same age while a backup to the appliance runs: it is being made good,
+  # so no dialog. Seen live, the first backup after #35's outage.
+  tm_running() { return 0 }
+  _reset; doctor_check_backup_seconds $(( 10 * 86400 )) "x" >/dev/null
+  assert_eq 0 $DOCTOR_FAILED "not a failure while a backup runs"
+  assert_eq 1 $DOCTOR_WARNED
+  unfunction tm_running; source "$TMBOX_ROOT/lib/macos.zsh"
 }
 
 # --- the checks --------------------------------------------------------------
@@ -296,6 +306,7 @@ test_the_package_fix_runs_once_for_both_checks() {
 }
 
 test_an_old_backup_warns_then_fails() {
+  tm_running() { return 1 }
   local day=86400 stamp
   for age want in 3600 pass $(( 3 * day )) warn $(( 10 * day )) fail; do
     stamp="$(date -j -r $(( $(date +%s) - age )) '+%Y-%m-%d-%H%M%S')"
@@ -306,6 +317,7 @@ test_an_old_backup_warns_then_fails() {
       fail) assert_eq 1 $DOCTOR_FAILED "ten days old, the day Time Machine complained" ;;
     esac
   done
+  unfunction tm_running; source "$TMBOX_ROOT/lib/macos.zsh"
 }
 
 # --- restart ------------------------------------------------------------------
