@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Snapshots</key>
+	<array>
+		<dict>
+			<key>com.apple.backupd.SnapshotCompletionDate</key>
+			<date>2026-11-30T06:46:17Z</date>
+			<key>com.apple.backupd.SnapshotName</key>
+			<string>2026-11-30-074617.backup</string>
+		</dict>
+		<dict>
+			<key>com.apple.backupd.SnapshotCompletionDate</key>
+			<date>2026-11-30T09:06:38Z</date>
+			<key>com.apple.backupd.SnapshotName</key>
+			<string>2026-11-30-100638.backup</string>
+		</dict>
+		<dict>
+			<key>com.apple.backupd.SnapshotCompletionDate</key>
+			<date>2026-11-29T23:23:17Z</date>
+			<key>com.apple.backupd.SnapshotName</key>
+			<string>2026-11-30-002317.backup</string>
+		</dict>
+	</array>
+</dict>
+</plist>

@@ -21,6 +21,11 @@ setopt no_unset pipe_fail extended_glob
 
 typeset -g TMBOX_VERSION="${TMBOX_VERSION:-dev}"
 
+# The file being run, for the background agent to copy (#38). ZSH_ARGZERO and
+# not $0, which inside a function is the function's name. Piped into zsh there
+# is no such file, and lib/watch.zsh says so rather than copying "zsh".
+typeset -g TMBOX_SELF="${TMBOX_SELF:-${ZSH_ARGZERO:A}}"
+
 # --- where the sources are, when not running as the built single file --------
 #
 # ${0:A} resolves symlinks and relative paths, but it is meaningless when the
@@ -39,10 +44,10 @@ if (( ! ${+TMBOX_BUNDLED} )); then
   # build would disagree with.
   [[ -f "$TMBOX_ROOT/VERSION" ]] && TMBOX_VERSION="$(cat -- "$TMBOX_ROOT/VERSION")"
   local _f
-  for _f in answers log ui json http state secrets sshx macos transport hcloud hbox storage preflight uplink; do
+  for _f in answers log ui json http state secrets sshx macos transport hcloud hbox storage watch preflight uplink; do
     source "$TMBOX_ROOT/lib/${_f}.zsh"
   done
-  for _f in setup status doctor tunnel transport unlock restart destroy limit firewall; do
+  for _f in setup status doctor tunnel transport unlock restart watch destroy limit firewall; do
     [[ -f "$TMBOX_ROOT/cmd/${_f}.zsh" ]] && source "$TMBOX_ROOT/cmd/${_f}.zsh"
   done
 fi
@@ -72,6 +77,7 @@ COMMANDS
     transport        [ssh | wireguard | tailscale] - how backups reach the appliance
     unlock           Send the ZFS key so the appliance can serve the share
     restart          Reboot a stuck appliance, by force if need be, then unlock it
+    watch            [on | off] - check the appliance every hour, and say when it fails
     limit            [Mbit/s | auto | off] - cap how much upload backups take
     firewall         [any | pin] - who may reach the appliance's SSH
     destroy          Tear down, in the right order, then audit against the API
@@ -155,6 +161,8 @@ tmbox_main() {
       # cmd_doctor because every flag goes through this loop first, and one
       # that does not is rejected before the command ever sees it.
       --fix)                DOCTOR_FIX=1 ;;
+      # Set by the background agent (#38): failures become a dialog.
+      --notify)             DOCTOR_NOTIFY=1 ;;
       # Both keys, because this flag is the deliberate act: having typed it, the
       # user should not then be stopped by a second prompt they cannot answer
       # unattended. The prompt still appears, and is still answered "yes" only
@@ -229,6 +237,7 @@ tmbox_main() {
     transport) cmd_transport "${shift_args[@]}" ;;
     unlock)  cmd_unlock  "${shift_args[@]}" ;;
     restart) cmd_restart "${shift_args[@]}" ;;
+    watch)   cmd_watch   "${shift_args[@]}" ;;
     limit)   cmd_limit   "${shift_args[@]}" ;;
     firewall) cmd_firewall "${shift_args[@]}" ;;
     destroy)
