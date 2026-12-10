@@ -111,7 +111,7 @@ phase_packages() {
 }
 
 phase_zfs_module() {
-  if lsmod | grep -q '^zfs'; then
+  if grep -q '^zfs ' /proc/modules; then
     say "zfs module already loaded"
     return 0
   fi
