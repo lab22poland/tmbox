@@ -4,15 +4,15 @@ A private Time Machine destination on Hetzner, set up by one shell script from a
 Mac that has nothing installed.
 
 ```zsh
-curl -fsSLO https://github.com/lab22poland/tmbox/releases/download/v0.2.2/tmbox.zsh
-curl -fsSLO https://github.com/lab22poland/tmbox/releases/download/v0.2.2/tmbox.zsh.sha256
+curl -fsSLO https://github.com/lab22poland/tmbox/releases/download/v0.3.0/tmbox.zsh
+curl -fsSLO https://github.com/lab22poland/tmbox/releases/download/v0.3.0/tmbox.zsh.sha256
 shasum -a 256 -c tmbox.zsh.sha256    # must print "tmbox.zsh: OK"
 less tmbox.zsh && zsh tmbox.zsh setup
 ```
 
 The digest is published twice: as the `tmbox.zsh.sha256` asset on the release,
 and in the repository itself at
-[`dist/tmbox.zsh.sha256`](dist/tmbox.zsh.sha256) under the `v0.2.2` tag. The
+[`dist/tmbox.zsh.sha256`](dist/tmbox.zsh.sha256) under the `v0.3.0` tag. The
 file is the line `shasum -a 256` itself prints, so `shasum -c` checks it
 directly when both files are in the same directory. The build is reproducible,
 so `make dist` on a checkout of the tag produces the same digest.
@@ -20,7 +20,7 @@ so `make dist` on a checkout of the tag produces the same digest.
 The one-liner form works too, and is offered second on purpose:
 
 ```zsh
-curl -fsSL https://github.com/lab22poland/tmbox/releases/download/v0.2.2/tmbox.zsh | zsh -s -- setup
+curl -fsSL https://github.com/lab22poland/tmbox/releases/download/v0.3.0/tmbox.zsh | zsh -s -- setup
 ```
 
 At the end, Time Machine is backing up to an appliance in your own Hetzner
@@ -29,12 +29,13 @@ costing about **€17.39/month at 2 TB**. You need a Mac, an administrator
 password and a payment card. You do not need a Hetzner account yet, a package
 manager, or any idea what a sparsebundle is.
 
-> **Status: 0.2.2 is the current release.** It builds the appliance, connects
+> **Status: 0.3.0 is the current release.** It builds the appliance, connects
 > your Mac to it over the transport you choose, points Time Machine at it,
-> starts the first backup, and gives you commands to check, repair, unlock and
-> remove it. It has been run end to end on a stock macOS 26 install with
-> nothing added. It does **not** yet unlock the appliance by itself after a
-> reboot, produce a recovery card, or support restoring from macOS Recovery.
+> starts the first backup, watches it every hour, and gives you commands to
+> check, repair, restart, unlock and remove it. It has been run end to end on a
+> stock macOS 26 install with nothing added. It does **not** yet unlock the
+> appliance by itself after a reboot, produce a recovery card, or support
+> restoring from macOS Recovery.
 > Read [Limitations](#limitations) before you rely on it; what changed in each
 > release is in the [changelog](CHANGELOG.md).
 
@@ -204,7 +205,8 @@ public address, whether the appliance is locked, the ZFS pool's health, the
 Storage Box mount, the loop device, whether writes still reach the Storage Box,
 whether the connection to the Storage Box is up and to the host its name points
 to now, whether the appliance could follow the Storage Box to a new host,
-whether the kernel the appliance boots next has ZFS, Samba, free space, stale
+whether the kernel the appliance boots next has ZFS, whether the appliance's
+watchdog is on, whether background checks are on, Samba, free space, stale
 Samba sessions, whether the upload limit is in force, the Time Machine
 destination, Time Machine encryption and the last backup - a warning when it is
 two days old, a failure at seven, three days before Time Machine says anything.
@@ -225,7 +227,10 @@ box to a new host (`keyutils`) and what gives every kernel update a ZFS module
 (the kernel headers metapackage), finishes an interrupted package installation,
 and builds ZFS for the next kernel if it is missing. If the Storage Box refuses
 the appliance's login, it gives the subaccount a new password through the API
-and hands it to the appliance.
+and hands it to the appliance. It installs the appliance's watchdog, which
+stops Samba while writes cannot reach the Storage Box - so Time Machine fails
+at once instead of waiting an hour on each attempt - and starts it again when
+they can, and it turns on background checks on this Mac.
 Everything else is reported with the command that would fix it.
 
 Exit status, so it can run from cron or a monitoring job:
@@ -256,6 +261,25 @@ whatever the appliance had not yet written to the Storage Box is lost, while
 backups that completed before it got stuck are not affected. Exit status: 0
 restarted and unlocked, 3 no appliance recorded, 4 it did not come back, 5 it
 could not be reset; otherwise that of `tmbox unlock`.
+
+**`tmbox watch [on | off]`** checks the appliance every hour in the
+background, and tells you when something fails. macOS itself says nothing until
+there has been no backup for ten days. The check is `tmbox doctor`, run by a
+LaunchAgent (`~/Library/LaunchAgents/pl.lab22.tmbox.watch.plist`) from a copy
+of tmbox in `~/.config/tmbox/`. A failure brings up a dialog that names it,
+with a **Fix…** button that opens Terminal on `tmbox doctor --fix`, so you see
+every step. `--fix` repairs only what cannot harm your backups; it never
+reboots, resets, rolls back or deletes anything, and a test pins that. If the
+fault is writes stuck on the Storage Box, the dialog names `tmbox restart` as
+the next step, and leaves running it to you. The same problem is shown again
+after a day; when it clears, you get one notification saying so. Setup offers
+to turn it on, and `tmbox doctor --fix` turns it on and keeps the copy current.
+It needs no Full Disk Access: when it cannot read Time Machine's own record, it
+reads the date of the last backup from the share. When it is turned on, macOS
+says "“tmbox-watch” can run in the background": that is this agent, listed
+under System Settings → General → Login Items & Extensions next to
+`tmbox-tunnel`. macOS shows only the name there, without a description, since
+tmbox is a script and not a signed app.
 
 **`tmbox limit [Mbit/s | auto | off]`** caps how much of this connection's
 upload a backup may take. Time Machine sends as fast as the line allows, and on

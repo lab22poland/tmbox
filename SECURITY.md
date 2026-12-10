@@ -4,11 +4,12 @@
 
 | Version | Supported |
 |---|---|
+| 0.3.x | Yes |
 | 0.2.x | Yes |
 | 0.1.x | Yes |
 
 Fixes are made on the latest release of each supported line. A fix to the
-WireGuard or Tailscale transports goes to 0.2.x only, since 0.1.x has just the
+WireGuard or Tailscale transports goes to 0.2.x and later only, since 0.1.x has just the
 SSH tunnel.
 
 ## Reporting a vulnerability

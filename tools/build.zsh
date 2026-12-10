@@ -50,6 +50,7 @@ typeset -ga LIBS=(
   lib/hcloud.zsh
   lib/hbox.zsh
   lib/storage.zsh
+  lib/watch.zsh
   lib/preflight.zsh
   lib/uplink.zsh
 )
@@ -62,6 +63,7 @@ typeset -ga CMDS=(
   cmd/transport.zsh
   cmd/unlock.zsh
   cmd/restart.zsh
+  cmd/watch.zsh
   cmd/destroy.zsh
   cmd/limit.zsh
   cmd/firewall.zsh
@@ -120,6 +122,7 @@ embed_b64() {
 
 embed_b64 TMBOX_BOOTSTRAP    appliance/bootstrap.sh
 embed_b64 TMBOX_SHAPER       appliance/shape.sh
+embed_b64 TMBOX_WATCHDOG     appliance/watchdog.sh
 embed_b64 TMBOX_TUNNEL_PLIST macos/tunnel.plist
 embed_b64 TMBOX_TUNNEL_BIN   macos/tmbox-tunnel
 embed_b64 TMBOX_SETDEST_EXP  macos/setdest.exp
