@@ -109,10 +109,32 @@ cmd_setup() {
   setup_step7_tunnel
   setup_step8_destination
   setup_step9_first_backup
+  setup_offer_watch
 
   ui_blank
   setup_show_state
   return 0
+}
+
+# setup_offer_watch - background checks, so a stopped backup is noticed (#38)
+#
+# Asked rather than assumed, because it installs a LaunchAgent; defaulted to
+# yes, because without it the first anyone hears of a broken appliance is
+# Time Machine's notice after ten days.
+setup_offer_watch() {
+  watch_is_on && return 0
+  ui_blank
+  ui_say "tmbox can check the appliance every hour in the background and show a dialog when something fails, with a button that runs the safe repairs. Without it, macOS says nothing until ten days without a backup."
+  ui_confirm CONFIRM_WATCH "Turn on background checks?" y || {
+    ui_say "Later: tmbox watch on"
+    return 0
+  }
+  local err
+  if err="$(watch_on 2>&1)"; then
+    ui_ok "This Mac checks the appliance every hour."
+  else
+    ui_warn "Background checks are not on: ${err}"
+  fi
 }
 
 # --- resuming ---------------------------------------------------------------
@@ -782,6 +804,10 @@ setup_step6_bootstrap() {
   setup_run_bootstrap "$ip"
 
   state_set bootstrapped yes
+  # The watchdog (#38): stops Samba while writes cannot reach the Storage Box,
+  # so Time Machine fails at once. Not fatal - doctor --fix installs it later.
+  storage_watchdog_install "$ip" >/dev/null 2>&1 \
+    || ui_warn "The appliance's watchdog did not install; tmbox doctor --fix installs it."
   ui_blank
   ui_ok "The appliance is built and serving."
 }

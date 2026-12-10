@@ -205,3 +205,48 @@ mount -o remount,credentials="$f" /mnt/sbox >/dev/null 2>&1 || true
 echo DONE
 EOF
 }
+
+# --- the watchdog on the appliance (#38) --------------------------------------
+#
+# appliance/watchdog.sh stops Samba while writes cannot reach the Storage Box,
+# so Time Machine fails at once instead of hanging for an hour per attempt. It
+# is sent from here rather than only by the bootstrap, so appliances built
+# before it get it from doctor --fix, and an older copy is replaced.
+
+typeset -g STORAGE_WATCHDOG=/usr/local/sbin/tmbox-watchdog
+typeset -gi STORAGE_WATCHDOG_VERSION=1
+
+# storage_watchdog_source - the appliance half, embedded or from the checkout
+storage_watchdog_source() {
+  if (( ${+TMBOX_WATCHDOG_B64} )) && [[ -n "$TMBOX_WATCHDOG_B64" ]]; then
+    print -rn -- "$TMBOX_WATCHDOG_B64" | base64 -d
+    return 0
+  fi
+  local src="${TMBOX_ROOT:-}/appliance/watchdog.sh"
+  [[ -f "$src" ]] || return 1
+  cat -- "$src"
+}
+
+# storage_watchdog_install <host> - install or update it; prints its report
+storage_watchdog_install() {
+  local host="$1" src
+  src="$(storage_watchdog_source)" || return 1
+  ssh_put_data "$host" "$src" "$STORAGE_WATCHDOG" 0755 >/dev/null 2>&1 || return 1
+  ssh_run "$host" "$STORAGE_WATCHDOG install" 2>/dev/null
+}
+
+# storage_watchdog_fact - its report, one line, empty when it is not installed
+storage_watchdog_fact() {
+  print -r -- "${STORAGE_WATCHDOG} show 2>/dev/null || echo ''"
+}
+
+# storage_lastbackup_fact <mac-name> - the newest completed backup, as epoch
+#
+# Read from the share itself: Time Machine records each completed backup in
+# com.apple.TimeMachine.SnapshotHistory.plist inside the sparsebundle. This is
+# what doctor uses when this Mac cannot read Time Machine's own record, which
+# needs Full Disk Access - and the background agent never has it (#38). Bounded
+# by `timeout`, because a read from a stuck pool can wait like a write.
+storage_lastbackup_fact() {
+  print -r -- "d=\$(timeout 10 sh -c 'cat /srv/tm/${1}/*.sparsebundle/com.apple.TimeMachine.SnapshotHistory.plist' 2>/dev/null | grep -oE '<date>[^<]+</date>' | sed 's/<[^>]*>//g' | sort | tail -1); if [ -n \"\$d\" ]; then date -u -d \"\$d\" +%s 2>/dev/null || echo ''; else echo ''; fi"
+}

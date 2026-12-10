@@ -204,7 +204,8 @@ public address, whether the appliance is locked, the ZFS pool's health, the
 Storage Box mount, the loop device, whether writes still reach the Storage Box,
 whether the connection to the Storage Box is up and to the host its name points
 to now, whether the appliance could follow the Storage Box to a new host,
-whether the kernel the appliance boots next has ZFS, Samba, free space, stale
+whether the kernel the appliance boots next has ZFS, whether the appliance's
+watchdog is on, whether background checks are on, Samba, free space, stale
 Samba sessions, whether the upload limit is in force, the Time Machine
 destination, Time Machine encryption and the last backup - a warning when it is
 two days old, a failure at seven, three days before Time Machine says anything.
@@ -225,7 +226,10 @@ box to a new host (`keyutils`) and what gives every kernel update a ZFS module
 (the kernel headers metapackage), finishes an interrupted package installation,
 and builds ZFS for the next kernel if it is missing. If the Storage Box refuses
 the appliance's login, it gives the subaccount a new password through the API
-and hands it to the appliance.
+and hands it to the appliance. It installs the appliance's watchdog, which
+stops Samba while writes cannot reach the Storage Box - so Time Machine fails
+at once instead of waiting an hour on each attempt - and starts it again when
+they can, and it turns on background checks on this Mac.
 Everything else is reported with the command that would fix it.
 
 Exit status, so it can run from cron or a monitoring job:
@@ -256,6 +260,25 @@ whatever the appliance had not yet written to the Storage Box is lost, while
 backups that completed before it got stuck are not affected. Exit status: 0
 restarted and unlocked, 3 no appliance recorded, 4 it did not come back, 5 it
 could not be reset; otherwise that of `tmbox unlock`.
+
+**`tmbox watch [on | off]`** checks the appliance every hour in the
+background, and tells you when something fails. macOS itself says nothing until
+there has been no backup for ten days. The check is `tmbox doctor`, run by a
+LaunchAgent (`~/Library/LaunchAgents/pl.lab22.tmbox.watch.plist`) from a copy
+of tmbox in `~/.config/tmbox/`. A failure brings up a dialog that names it,
+with a **Fix…** button that opens Terminal on `tmbox doctor --fix`, so you see
+every step. `--fix` repairs only what cannot harm your backups; it never
+reboots, resets, rolls back or deletes anything, and a test pins that. If the
+fault is writes stuck on the Storage Box, the dialog names `tmbox restart` as
+the next step, and leaves running it to you. The same problem is shown again
+after a day; when it clears, you get one notification saying so. Setup offers
+to turn it on, and `tmbox doctor --fix` turns it on and keeps the copy current.
+It needs no Full Disk Access: when it cannot read Time Machine's own record, it
+reads the date of the last backup from the share. When it is turned on, macOS
+says "“tmbox-watch” can run in the background": that is this agent, listed
+under System Settings → General → Login Items & Extensions next to
+`tmbox-tunnel`. macOS shows only the name there, without a description, since
+tmbox is a script and not a signed app.
 
 **`tmbox limit [Mbit/s | auto | off]`** caps how much of this connection's
 upload a backup may take. Time Machine sends as fast as the line allows, and on

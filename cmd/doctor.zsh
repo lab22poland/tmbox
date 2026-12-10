@@ -31,12 +31,22 @@ typeset -gi DOCTOR_WARNED=0
 # whichever source order happens to apply - the same trap lib/answers.zsh
 # documents for TMBOX_NONINTERACTIVE.
 (( ${+DOCTOR_FIX} )) || typeset -gi DOCTOR_FIX=0
+(( ${+DOCTOR_NOTIFY} )) || typeset -gi DOCTOR_NOTIFY=0
+
+# What failed, by title, for --notify (#38): the background agent shows these.
+typeset -ga DOCTOR_FAILURES=()
+
+# The newest backup the share itself records, as epoch, read by the appliance
+# checks for the Time Machine ones (#38): the background agent has no Full
+# Disk Access, so this is the only age it can see.
+typeset -g DOCTOR_APPLIANCE_LAST=""
 
 cmd_doctor() {
   local arg
   for arg in "$@"; do
     case "$arg" in
       --fix) DOCTOR_FIX=1 ;;
+      --notify) DOCTOR_NOTIFY=1 ;;
       *) ui_die "tmbox doctor: unknown option '$arg'" ;;
     esac
   done
@@ -57,7 +67,15 @@ cmd_doctor() {
 
   doctor_run_checks
 
-  doctor_summary
+  local rc=0
+  doctor_summary || rc=$?
+  # The agent's stderr goes to watch.log once an hour; keep it from growing.
+  if (( DOCTOR_NOTIFY )); then
+    local wl="${TMBOX_STATE_DIR}/watch.log"
+    [[ -f "$wl" ]] && (( $(stat -f %z "$wl" 2>/dev/null || print 0) > 1048576 )) && : > "$wl"
+  fi
+  (( DOCTOR_NOTIFY )) && watch_notify "${DOCTOR_FAILURES[@]}"
+  return $rc
 }
 
 # doctor_run_checks
@@ -73,6 +91,7 @@ doctor_run_checks() {
   doctor_check_mac
   doctor_check_appliance
   doctor_check_timemachine
+  doctor_check_watch
 }
 
 # --- the check primitives ---------------------------------------------------
@@ -83,7 +102,7 @@ doctor_run_checks() {
 
 doc_pass() { ui_ok   "$1"; [[ -n "${2:-}" ]] && ui_dim "    $2"; return 0 }
 doc_warn() { ui_warn "$1"; [[ -n "${2:-}" ]] && ui_dim "    $2"; (( DOCTOR_WARNED++ )); return 0 }
-doc_fail() { ui_bad  "$1"; [[ -n "${2:-}" ]] && ui_dim "    $2"; (( DOCTOR_FAILED++ )); return 0 }
+doc_fail() { ui_bad  "$1"; [[ -n "${2:-}" ]] && ui_dim "    $2"; (( DOCTOR_FAILED++ )); DOCTOR_FAILURES+=("$1"); return 0 }
 
 # --- 1. this Mac ------------------------------------------------------------
 
@@ -384,7 +403,8 @@ doctor_check_appliance() {
   local keystatus="${f[1]}" pool="${f[2]}" mountopts="${f[3]}" dio="${f[4]}"
   local smbd="${f[5]}" used="${f[6]}" quota="${f[7]}" pct="${f[8]}" mc="${f[9]}" sessions="${f[10]}"
   local shaper="${f[11]:-}" vpn="${f[12]:-}" all_sessions="${f[13]:-}"
-  local txg_age="${f[14]:-}" cifs="${f[15]:-}" kernel="${f[16]:-}"
+  local txg_age="${f[14]:-}" cifs="${f[15]:-}" kernel="${f[16]:-}" watchdog="${f[17]:-}"
+  DOCTOR_APPLIANCE_LAST="${f[18]:-}"
 
   # Locked is not broken, and the difference matters: it is the resting state
   # after any reboot, and it has its own one-word fix.
@@ -428,6 +448,7 @@ doctor_check_appliance() {
   [[ -n "$pool" ]] && doctor_check_writes "$txg_age"
   [[ -n "$mountopts" ]] && doctor_check_cifs "$host" "$cifs"
   doctor_check_kernel "$host" "$kernel"
+  doctor_check_watchdog "$host" "$watchdog"
 
   [[ "$smbd" == "active" ]] \
     && doc_pass "Samba is running." \
@@ -642,7 +663,7 @@ doctor_check_stale_sessions() {
   fi
 }
 
-# doctor_remote_script - sixteen facts, one per line, order fixed
+# doctor_remote_script - eighteen facts, one per line, order fixed
 #
 # `|| echo` on every line so a missing command still produces its line: the
 # reader above is positional, and a short answer would shift every later value
@@ -677,6 +698,8 @@ smbstatus -p 2>/dev/null | awk '/^[0-9]+ /' | wc -l | tr -d ' '"
   storage_txg_fact
   storage_cifs_fact
   storage_kernel_fact
+  storage_watchdog_fact
+  storage_lastbackup_fact "$mac"
 }
 
 # doctor_check_writes <seconds> - do writes still reach the Storage Box? (#35)
@@ -913,6 +936,76 @@ doctor_fix_packages() {
   esac
 }
 
+# doctor_check_watchdog <host> <report> - the appliance stops serving when stuck (#38)
+#
+# Missing or older than this tmbox's copy is a warning, and --fix installs it:
+# it changes nothing until writes have been stuck for five minutes, and then
+# only stops Samba, which cannot lose anything that could still be written.
+doctor_check_watchdog() {
+  local host="$1" report="$2" version timer held
+  version="$(kv_field "$report" version)" || version=""
+  timer="$(kv_field "$report" timer)" || timer=""
+  held="$(kv_field "$report" held)" || held=""
+
+  if [[ -n "$held" && "$held" != no ]]; then
+    doc_fail "The appliance stopped serving the share at ${held}: writes stopped reaching the Storage Box." \
+      "Its watchdog did this so Time Machine fails at once instead of hanging, and serves the share again by itself when writes flow. The checks above say why they stopped."
+  fi
+
+  if [[ "$version" == <-> ]] && (( version >= STORAGE_WATCHDOG_VERSION )) && [[ "$timer" == active ]]; then
+    [[ -z "$held" || "$held" == no ]] && doc_pass "The appliance's watchdog is on."
+    return 0
+  fi
+
+  if (( DOCTOR_FIX )); then
+    local out; out="$(storage_watchdog_install "$host")" || out=""
+    if [[ "$(kv_field "$out" timer 2>/dev/null)" == active ]]; then
+      doc_pass "The appliance's watchdog is installed and on."
+    else
+      doc_fail "Could not install the appliance's watchdog." "The full exchange is in ${TMBOX_LOG_FILE}."
+    fi
+    return 0
+  fi
+
+  if [[ -z "$version" ]]; then
+    doc_warn "The appliance has no watchdog." \
+      "When writes stop reaching the Storage Box, Time Machine hangs on each attempt instead of failing at once. Fix: tmbox doctor --fix"
+  else
+    doc_warn "The appliance's watchdog is out of date or not running." "Fix: tmbox doctor --fix"
+  fi
+}
+
+# doctor_check_watch - are failures like these put in front of anyone? (#38)
+#
+# Skipped when the agent itself is running: it would only report on itself.
+doctor_check_watch() {
+  (( DOCTOR_NOTIFY )) && return 0
+  ui_blank
+  ui_rule "Telling you"
+  ui_blank
+
+  if watch_is_on; then
+    if (( DOCTOR_FIX )); then
+      # Refresh the copy the agent runs, so it is this version.
+      watch_on >/dev/null 2>&1
+    fi
+    doc_pass "This Mac checks the appliance every hour and tells you when something fails."
+    return 0
+  fi
+
+  if (( DOCTOR_FIX )); then
+    local err
+    if err="$(watch_on 2>&1)"; then
+      doc_pass "Background checks were off; this Mac now checks the appliance every hour."
+    else
+      doc_warn "Background checks are off and could not be turned on." "$err"
+    fi
+    return 0
+  fi
+  doc_warn "Nothing on this Mac checks the appliance in the background." \
+    "When backups stop, Time Machine says so only after ten days. Fix: tmbox watch on"
+}
+
 # --- 4. Time Machine's own state --------------------------------------------
 
 doctor_check_timemachine() {
@@ -953,6 +1046,9 @@ doctor_check_timemachine() {
   if (( rc == 3 )); then
     doc_pass "Last backup: $(status_backup_age "$latest"), before the change of transport." \
       "Time Machine has a new destination for the same share; its next backup continues this history."
+  elif (( rc == 2 )) && [[ "$DOCTOR_APPLIANCE_LAST" == <-> ]]; then
+    doctor_check_backup_seconds $(( $(date +%s) - DOCTOR_APPLIANCE_LAST )) \
+      "$(date -r "$DOCTOR_APPLIANCE_LAST" '+%Y-%m-%d %H:%M'), as the share records it"
   elif (( rc == 2 )); then
     ui_item "Last backup: not checked - reading it needs Full Disk Access for $(fda_app_name)."
   elif [[ -z "$latest" ]]; then
@@ -972,12 +1068,26 @@ typeset -gi DOCTOR_BACKUP_FAIL_SECS=$(( 7 * 86400 ))
 doctor_check_backup_age() {
   local latest="$1" age
   age="$(status_backup_seconds "$latest")" || age=""
+  doctor_check_backup_seconds "$age" "$(status_backup_age "$latest")"
+}
+
+# doctor_check_backup_seconds <age-seconds|""> <how to show it>
+doctor_check_backup_seconds() {
+  local age="$1" shown="$2"
   if [[ "$age" != <-> ]] || (( age < DOCTOR_BACKUP_WARN_SECS )); then
-    doc_pass "Last backup: $(status_backup_age "$latest")"
+    doc_pass "Last backup: ${shown}"
+  elif tm_running "$(state_get destination_id)"; then
+    # Old, but being made good right now: a warning, so the background agent
+    # does not put up a dialog about a problem that is already going away.
+    # Seen live: the first backup after #35's outage.
+    doc_warn "No completed backup for $(doctor_duration "$age"); one to the appliance is running now." \
+      "This clears when it completes. tmbox status shows how it is getting on."
   elif (( age < DOCTOR_BACKUP_FAIL_SECS )); then
-    doc_warn "Last backup: $(status_backup_age "$latest")"       "If this Mac has been on and connected, the checks above say what is in the way."
+    doc_warn "Last backup: ${shown}" \
+      "If this Mac has been on and connected, the checks above say what is in the way."
   else
-    doc_fail "Last backup: $(status_backup_age "$latest")"       "Backups have stopped. If nothing above failed, start one and watch it: sudo tmutil startbackup --block --destination $(state_get destination_id)"
+    doc_fail "No backup for $(doctor_duration "$age"); the last was ${shown}." \
+      "Backups have stopped. If nothing above failed, start one and watch it: sudo tmutil startbackup --block --destination $(state_get destination_id)"
   fi
 }
 
