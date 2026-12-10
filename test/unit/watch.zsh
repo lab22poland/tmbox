@@ -93,12 +93,29 @@ test_the_watchdogs_report_reads_as_doctor_expects() {
 
 test_the_agent_plist_is_valid_and_runs_doctor_notify() {
   local f="$HOME/agent.plist"
-  XDG_CONFIG_HOME="$HOME/odd & <dir>" watch_plist_content "/Users/x/My Files & More/tmbox.zsh" > "$f"
+  XDG_CONFIG_HOME="$HOME/odd & <dir>" watch_plist_content "/Users/x/My Files & More/tmbox-watch" > "$f"
   assert_status 0 plutil -lint "$f"
-  assert_eq "/Users/x/My Files & More/tmbox.zsh" "$(plutil -extract ProgramArguments.1 raw "$f")" "the path survives XML"
-  assert_eq "doctor --notify" "$(plutil -extract ProgramArguments.2 raw "$f") $(plutil -extract ProgramArguments.3 raw "$f")"
+  assert_eq "/Users/x/My Files & More/tmbox-watch" "$(plutil -extract ProgramArguments.0 raw "$f")" "the path survives XML"
+  assert_status 1 plutil -extract ProgramArguments.1 raw "$f"
   assert_eq "$TMBOX_WATCH_INTERVAL" "$(plutil -extract StartInterval raw "$f")"
   assert_eq "$HOME/odd & <dir>" "$(plutil -extract EnvironmentVariables.XDG_CONFIG_HOME raw "$f")"
+}
+
+test_system_settings_lists_the_agent_as_tmbox_watch_not_zsh() {
+  # Login Items shows the name of the executable launchd starts. It read
+  # "zsh" when that was /bin/zsh - alarming, and saying nothing about tmbox.
+  local f="$HOME/agent.plist"
+  watch_plist_content "$(watch_runner)" > "$f"
+  assert_eq "tmbox-watch" "$(plutil -extract ProgramArguments.0 raw "$f" | xargs basename)"
+
+  local dir="$HOME/My Dir & co" runner
+  mkdir -p -- "$dir"
+  runner="$dir/tmbox-watch"
+  watch_runner_content "$dir/tmbox.zsh" > "$runner"; chmod 0700 "$runner"
+  assert_status 0 /bin/zsh -n "$runner"
+  assert_contains "$(<"$runner")" "tmbox's background checks" "it says what it is"
+  print -r -- 'print -r -- "ran: $*"' > "$dir/tmbox.zsh"
+  assert_eq "ran: doctor --notify" "$("$runner")" "and runs tmbox doctor --notify, through a path with spaces"
 }
 
 test_the_same_problem_is_shown_once_a_day_and_a_new_one_at_once() {

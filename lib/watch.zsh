@@ -37,6 +37,7 @@ watch_plist()    { print -rn -- "${TMBOX_WATCH_AGENTS_DIR:-$HOME/Library/LaunchA
 watch_copy()     { print -rn -- "${TMBOX_STATE_DIR}/tmbox.zsh" }
 watch_marker()   { print -rn -- "${TMBOX_STATE_DIR}/watch-notified" }
 watch_fix_file() { print -rn -- "${TMBOX_STATE_DIR}/fix.command" }
+watch_runner()   { print -rn -- "${TMBOX_STATE_DIR}/tmbox-watch" }
 watch_domain()   { print -rn -- "gui/$(id -u)" }
 
 # watch_program - the file the agent should run, refreshing the copy if needed
@@ -65,9 +66,25 @@ _watch_xml() {
   print -rn -- "${s//>/&gt;}"
 }
 
-# watch_plist_content <program>
+# watch_runner_content <program> - what launchd runs
+#
+# launchd runs this file and not /bin/zsh directly, because System Settings
+# lists a background item by the name of the executable it starts: with zsh
+# as the program the item read "zsh", with nothing to say it was tmbox. The
+# tunnel's helper, tmbox-tunnel, sits on the same list under its own name; this
+# is named to match it.
+watch_runner_content() {
+  print -r -- "#!/bin/zsh
+#
+# tmbox-watch - tmbox's background checks. launchd runs this every hour (see
+# 'tmbox watch'); it runs tmbox doctor and shows a dialog when something fails.
+# Remove it with: tmbox watch off
+exec /bin/zsh ${(qq)1} doctor --notify"
+}
+
+# watch_plist_content <runner>
 watch_plist_content() {
-  local prog; prog="$(_watch_xml "$1")"
+  local runner; runner="$(_watch_xml "$1")"
   local env=""
   # The agent starts with launchd's environment, not the shell's: a state
   # directory moved with XDG_CONFIG_HOME would not be found without this.
@@ -86,10 +103,7 @@ watch_plist_content() {
   <key>Label</key><string>${TMBOX_WATCH_LABEL}</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/bin/zsh</string>
-    <string>${prog}</string>
-    <string>doctor</string>
-    <string>--notify</string>
+    <string>${runner}</string>
   </array>
 ${env}  <key>StartInterval</key><integer>${TMBOX_WATCH_INTERVAL}</integer>
   <key>RunAtLoad</key><true/>
@@ -109,8 +123,10 @@ watch_on() {
     print -u2 -r -- "There is no tmbox file to run: save tmbox.zsh to a file and run 'zsh tmbox.zsh watch on' from it."
     return 1
   fi
-  mkdir -p -- "${plist:h}" || return 1
-  watch_plist_content "$prog" > "$plist" || return 1
+  local runner; runner="$(watch_runner)"
+  mkdir -p -- "${plist:h}" "${runner:h}" || return 1
+  watch_runner_content "$prog" > "$runner" && chmod 0700 "$runner" || return 1
+  watch_plist_content "$runner" > "$plist" || return 1
   plutil -lint "$plist" >/dev/null 2>&1 || { print -u2 -r -- "The agent's plist did not validate."; return 1 }
   launchctl bootout "$(watch_domain)/${TMBOX_WATCH_LABEL}" >/dev/null 2>&1
   launchctl bootstrap "$(watch_domain)" "$plist" >/dev/null 2>&1 \
@@ -122,7 +138,7 @@ watch_on() {
 # watch_off - remove the agent and everything it uses
 watch_off() {
   launchctl bootout "$(watch_domain)/${TMBOX_WATCH_LABEL}" >/dev/null 2>&1
-  rm -f -- "$(watch_plist)" "$(watch_marker)" "$(watch_fix_file)"
+  rm -f -- "$(watch_plist)" "$(watch_marker)" "$(watch_fix_file)" "$(watch_runner)"
   (( ${+TMBOX_BUNDLED} )) && rm -f -- "$(watch_copy)"
   state_set watch off
   return 0

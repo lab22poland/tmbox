@@ -275,9 +275,10 @@ after a day; when it clears, you get one notification saying so. Setup offers
 to turn it on, and `tmbox doctor --fix` turns it on and keeps the copy current.
 It needs no Full Disk Access: when it cannot read Time Machine's own record, it
 reads the date of the last backup from the share. When it is turned on, macOS
-says "“zsh” can run in the background": that is this agent, listed under
-System Settings → General → Login Items & Extensions; it shows as zsh because
-tmbox is a script, not a signed app.
+says "“tmbox-watch” can run in the background": that is this agent, listed
+under System Settings → General → Login Items & Extensions next to
+`tmbox-tunnel`. macOS shows only the name there, without a description, since
+tmbox is a script and not a signed app.
 
 **`tmbox limit [Mbit/s | auto | off]`** caps how much of this connection's
 upload a backup may take. Time Machine sends as fast as the line allows, and on
