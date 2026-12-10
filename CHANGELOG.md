@@ -6,12 +6,15 @@ All notable changes to tmbox are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-10
+
+After upgrading, run `tmbox doctor --fix` once: it installs on the appliance what setup now installs (`keyutils`, the kernel headers metapackage, the watchdog) and turns on `tmbox watch`.
+
 ### Added
 
 - `tmbox watch [on | off]`: background checks. A LaunchAgent runs `tmbox doctor` every hour; a failure brings up a dialog naming it, with a button that opens Terminal on `tmbox doctor --fix`, which never reboots, resets, rolls back or deletes anything. The same problem is shown again after a day, and a recovery once. Setup offers it and `doctor --fix` turns it on. When writes stopped reaching the Storage Box, Time Machine failed every backup from the first hour, but macOS said nothing for ten days ([#38](https://github.com/lab22poland/tmbox/issues/38)).
 - A watchdog on the appliance stops Samba while writes cannot reach the Storage Box, and starts it again when they can, so Time Machine fails at once instead of hanging an hour on each attempt. It reads only `/proc`, so it cannot hang on the pool it watches. Setup installs it; `doctor --fix` installs it on appliances built earlier ([#38](https://github.com/lab22poland/tmbox/issues/38)).
 - `doctor` reads the date of the last backup from the share when it cannot read Time Machine's own record, which needs Full Disk Access ([#38](https://github.com/lab22poland/tmbox/issues/38)).
-
 - `tmbox restart` reboots an appliance that is stuck and unlocks it. When the reboot hangs on writes the Storage Box will not take - measured: it does - it resets the server through the Hetzner API. It asks first, because whatever the appliance had not yet written is lost ([#35](https://github.com/lab22poland/tmbox/issues/35)).
 - `doctor` checks that writes still reach the Storage Box, read from the age of the pool's open transaction group, which ZFS replaces every five seconds even when idle; that the connection to the Storage Box is up and goes to the host its name points to now; and that the appliance can follow the box to a new host. When Hetzner moved a Storage Box, the appliance went on connecting to the old host for ten days, no write reached the box, and every check stayed green because the pool still said ONLINE and Samba answered from cache ([#35](https://github.com/lab22poland/tmbox/issues/35)).
 - `doctor` checks that the kernel the appliance boots next has a ZFS module, and that kernel updates will bring one ([#36](https://github.com/lab22poland/tmbox/issues/36)).
@@ -112,7 +115,8 @@ only on the Mac that ran setup; Time Machine encryption has to be turned on by
 hand; and the firewall must be re-pinned when the Mac's public address changes.
 See [Limitations in 0.1.0](README.md#limitations-in-010) for the full list.
 
-[Unreleased]: https://github.com/lab22poland/tmbox/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/lab22poland/tmbox/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/lab22poland/tmbox/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/lab22poland/tmbox/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/lab22poland/tmbox/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/lab22poland/tmbox/compare/v0.1.4...v0.2.0

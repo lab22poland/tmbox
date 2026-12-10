@@ -4,15 +4,15 @@ A private Time Machine destination on Hetzner, set up by one shell script from a
 Mac that has nothing installed.
 
 ```zsh
-curl -fsSLO https://github.com/lab22poland/tmbox/releases/download/v0.2.2/tmbox.zsh
-curl -fsSLO https://github.com/lab22poland/tmbox/releases/download/v0.2.2/tmbox.zsh.sha256
+curl -fsSLO https://github.com/lab22poland/tmbox/releases/download/v0.3.0/tmbox.zsh
+curl -fsSLO https://github.com/lab22poland/tmbox/releases/download/v0.3.0/tmbox.zsh.sha256
 shasum -a 256 -c tmbox.zsh.sha256    # must print "tmbox.zsh: OK"
 less tmbox.zsh && zsh tmbox.zsh setup
 ```
 
 The digest is published twice: as the `tmbox.zsh.sha256` asset on the release,
 and in the repository itself at
-[`dist/tmbox.zsh.sha256`](dist/tmbox.zsh.sha256) under the `v0.2.2` tag. The
+[`dist/tmbox.zsh.sha256`](dist/tmbox.zsh.sha256) under the `v0.3.0` tag. The
 file is the line `shasum -a 256` itself prints, so `shasum -c` checks it
 directly when both files are in the same directory. The build is reproducible,
 so `make dist` on a checkout of the tag produces the same digest.
@@ -20,7 +20,7 @@ so `make dist` on a checkout of the tag produces the same digest.
 The one-liner form works too, and is offered second on purpose:
 
 ```zsh
-curl -fsSL https://github.com/lab22poland/tmbox/releases/download/v0.2.2/tmbox.zsh | zsh -s -- setup
+curl -fsSL https://github.com/lab22poland/tmbox/releases/download/v0.3.0/tmbox.zsh | zsh -s -- setup
 ```
 
 At the end, Time Machine is backing up to an appliance in your own Hetzner
@@ -29,12 +29,13 @@ costing about **€17.39/month at 2 TB**. You need a Mac, an administrator
 password and a payment card. You do not need a Hetzner account yet, a package
 manager, or any idea what a sparsebundle is.
 
-> **Status: 0.2.2 is the current release.** It builds the appliance, connects
+> **Status: 0.3.0 is the current release.** It builds the appliance, connects
 > your Mac to it over the transport you choose, points Time Machine at it,
-> starts the first backup, and gives you commands to check, repair, unlock and
-> remove it. It has been run end to end on a stock macOS 26 install with
-> nothing added. It does **not** yet unlock the appliance by itself after a
-> reboot, produce a recovery card, or support restoring from macOS Recovery.
+> starts the first backup, watches it every hour, and gives you commands to
+> check, repair, restart, unlock and remove it. It has been run end to end on a
+> stock macOS 26 install with nothing added. It does **not** yet unlock the
+> appliance by itself after a reboot, produce a recovery card, or support
+> restoring from macOS Recovery.
 > Read [Limitations](#limitations) before you rely on it; what changed in each
 > release is in the [changelog](CHANGELOG.md).
 
