@@ -1,0 +1,4 @@
+txg      birth            state ndirty       nread        nwritten     reads    writes   otime        qtime        wtime        stime       
+970954   610270128800     C     0            0            0            0        0        5122372560   5840         46240        60200       
+970955   615392501360     C     0            0            0            0        0        5117798200   3880         115480       63720       
+970956   620510299560     O     0            0            0            0        0        0            0            0            0           

@@ -10,12 +10,15 @@
 # **Each check says what it found, not only pass or fail.** "CIFS mount is
 # soft, not hard" is actionable; "mount check failed" is a second question.
 #
-# `--fix` repairs the four faults that are safe to repair without asking:
+# `--fix` repairs the faults that are safe to repair without asking:
 # re-pinning the firewall to this Mac's current address, clearing stale Samba
-# sessions, restarting a dead tunnel, and turning SMB multichannel off on an
-# appliance built before 0.1.3. Everything else is reported with the
-# command that would fix it, because the rest either destroy data, cost money,
-# or need a decision.
+# sessions, restarting a dead tunnel, turning SMB multichannel off on an
+# appliance built before 0.1.3, installing what lets the appliance follow a
+# moved Storage Box and keep ZFS across kernel updates, and giving the Storage
+# Box subaccount a new password when the box refuses the old one (#35, #36).
+# Everything else is reported with the command that would fix it, because the
+# rest either destroy data, cost money, or need a decision - a stuck pool among
+# them, which is tmbox restart's to deal with, after asking.
 #
 # Exit status: 0 all passed, 1 something failed, 2 warnings only. That makes it
 # usable from a cron job, which is how the SaaS edition will consume it.
@@ -381,6 +384,7 @@ doctor_check_appliance() {
   local keystatus="${f[1]}" pool="${f[2]}" mountopts="${f[3]}" dio="${f[4]}"
   local smbd="${f[5]}" used="${f[6]}" quota="${f[7]}" pct="${f[8]}" mc="${f[9]}" sessions="${f[10]}"
   local shaper="${f[11]:-}" vpn="${f[12]:-}" all_sessions="${f[13]:-}"
+  local txg_age="${f[14]:-}" cifs="${f[15]:-}" kernel="${f[16]:-}"
 
   # Locked is not broken, and the difference matters: it is the resting state
   # after any reboot, and it has its own one-word fix.
@@ -417,6 +421,13 @@ doctor_check_appliance() {
     *) doc_fail "The loop device has direct-io OFF." \
          "Writes can be lost or reordered. On the appliance: losetup -d, then bring the pool up again." ;;
   esac
+
+  # The two checks #35 added. Everything above can be green while no write
+  # has reached the Storage Box for days: the pool reports ONLINE and Samba
+  # answers from cache, so these are read straight from the kernel.
+  [[ -n "$pool" ]] && doctor_check_writes "$txg_age"
+  [[ -n "$mountopts" ]] && doctor_check_cifs "$host" "$cifs"
+  doctor_check_kernel "$host" "$kernel"
 
   [[ "$smbd" == "active" ]] \
     && doc_pass "Samba is running." \
@@ -631,7 +642,7 @@ doctor_check_stale_sessions() {
   fi
 }
 
-# doctor_remote_script - thirteen facts, one per line, order fixed
+# doctor_remote_script - sixteen facts, one per line, order fixed
 #
 # `|| echo` on every line so a missing command still produces its line: the
 # reader above is positional, and a short answer would shift every later value
@@ -663,6 +674,243 @@ for p in \$(smbstatus -p 2>/dev/null | awk '/^[0-9]+/ {print \$1}'); do ss -tnp 
 ${UPLINK_SHAPER} show 2>/dev/null || echo ''
 ${TMBOX_TRANSPORT_TOOL} show 2>/dev/null || echo ''
 smbstatus -p 2>/dev/null | awk '/^[0-9]+ /' | wc -l | tr -d ' '"
+  storage_txg_fact
+  storage_cifs_fact
+  storage_kernel_fact
+}
+
+# doctor_check_writes <seconds> - do writes still reach the Storage Box? (#35)
+#
+# Read from the age of the pool's open transaction group. ZFS closes one every
+# five seconds even when nothing is written, so an old one means the sync
+# thread is waiting on the device under the pool - the CIFS mount - and every
+# write is waiting behind it. Measured when it happened: txg_sync and the loop
+# device's worker in uninterruptible sleep for ten days, while `zpool list`
+# said ONLINE and Samba answered.
+doctor_check_writes() {
+  local age="$1"
+  if [[ "$age" != <-> ]]; then
+    doc_warn "Could not read whether writes reach the Storage Box."
+    return 0
+  fi
+  if (( age <= STORAGE_TXG_STUCK_SECS )); then
+    doc_pass "Writes reach the Storage Box."
+    return 0
+  fi
+  doc_fail "Nothing has been written to the Storage Box for $(doctor_duration "$age")." \
+    "The pool is waiting on the CIFS mount, and every backup fails with a write timeout. The next check says why. Fix: tmbox doctor --fix; if writes stay stuck: tmbox restart"
+}
+
+# doctor_duration <seconds> - "3 minutes", "5 hours", "10 days"
+doctor_duration() {
+  local -i s="$1"
+  if   (( s < 7200 ));   then print -rn -- "$(( s / 60 )) minutes"
+  elif (( s < 172800 )); then print -rn -- "$(( s / 3600 )) hours"
+  else                        print -rn -- "$(( s / 86400 )) days"
+  fi
+}
+
+# doctor_check_cifs <host> <report> - the session under the pool (#35)
+#
+# Four ways for it to be wrong, each with its own cause:
+#
+#   upcall=no    the kernel cannot re-resolve the box's name, so it cannot
+#                follow the box to a new host. Silent until the day it moves.
+#   addr not in dns
+#                the box has moved and the session is still on the old host.
+#   status != 1  the session is down - reconnecting, or refused.
+#   refused > 0  the box refused the subaccount's login in the last hour.
+#
+# --fix installs keyutils, after which the kernel's next reconnect resolves
+# the name again and finds the box where it is now; then, if the box still
+# refuses the login at that address, it sets a new password for the
+# subaccount. Both are safe unasked: the package is one Debian recommends, and
+# the subaccount exists for the appliance alone.
+doctor_check_cifs() {
+  local host="$1" report="$2"
+  local st addr dns refused upcall
+  st="$(kv_field "$report" status)" || st=""
+  addr="$(kv_field "$report" addr)" || addr=""
+  dns="$(kv_field "$report" dns)" || dns=""
+  refused="$(kv_field "$report" refused)" || refused=0
+  upcall="$(kv_field "$report" upcall)" || upcall=""
+  [[ "$refused" == <-> ]] || refused=0
+
+  if [[ -z "$report" ]]; then
+    doc_warn "Could not read the state of the Storage Box connection."
+    return 0
+  fi
+
+  local -i fixed=0
+  if [[ "$upcall" == no ]]; then
+    if (( DOCTOR_FIX )); then
+      doctor_fix_packages "$host" && fixed=1
+    else
+      doc_fail "The appliance cannot follow the Storage Box to a new address." \
+        "keyutils is missing, so the kernel cannot resolve the box's name again on reconnect; when Hetzner moves the box, the mount stays on the old host. Fix: tmbox doctor --fix"
+    fi
+  else
+    doc_pass "The appliance can follow the Storage Box to a new address."
+  fi
+
+  local -i moved=0
+  storage_address_is_current "$addr" "$dns" || moved=1
+
+  if [[ "$st" == "$STORAGE_SES_GOOD" ]] && (( ! moved )); then
+    if (( refused > 0 )); then
+      doc_warn "The Storage Box refused ${refused} login(s) in the last hour." \
+        "The session is up again now. If this repeats: tmbox doctor --fix"
+    else
+      doc_pass "The Storage Box connection is up, to the address its name has now."
+    fi
+    return 0
+  fi
+
+  local why
+  if (( moved )); then
+    why="The Storage Box has moved: its name resolves to ${dns//,/, }, but the mount is still connected to ${addr}."
+  elif [[ -z "$st" ]]; then
+    why="There is no CIFS session to the Storage Box."
+  else
+    why="The CIFS session to the Storage Box is down (state ${st})."
+  fi
+  (( refused > 0 )) && why+=" It refused ${refused} login(s) in the last hour."
+
+  if (( ! DOCTOR_FIX )); then
+    doc_fail "$why" "Fix: tmbox doctor --fix; if writes stay stuck: tmbox restart"
+    return 0
+  fi
+
+  (( fixed && moved )) && ui_item "With keyutils in place, the next reconnect resolves the name again."
+  doctor_fix_credentials "$host" "$why"
+}
+
+# doctor_fix_credentials <host> <what-was-wrong>
+#
+# Probe with a separate mount first: if the box accepts the subaccount at its
+# current address, the password is fine and the stuck session is the problem,
+# which only a reconnect to the right host - or tmbox restart - cures. Only a
+# definite refusal leads to a new password.
+doctor_fix_credentials() {
+  local host="$1" why="$2" probe
+  ui_item "Checking that the Storage Box accepts the appliance's login…"
+  probe="$(ssh_run "$host" "$(storage_probe_script)" 2>/dev/null)" || probe=""
+  case "$probe" in
+    *OK*)
+      doc_fail "$why" \
+        "The Storage Box accepts the appliance's login at its current address, so the stuck session is the problem. It reconnects by itself once it can resolve the name; if writes are still stuck in a few minutes: tmbox restart"
+      return 0 ;;
+    *REFUSED*) ;;
+    *)
+      doc_fail "$why" "Could not test the login from the appliance. If writes stay stuck: tmbox restart"
+      return 0 ;;
+  esac
+
+  local box user token sub pw
+  box="$(state_get box_id)"; user="$(state_get box_subaccount)"
+  token="$(kc_get hetzner-token 2>/dev/null)" || token=""
+  if [[ -z "$box" || -z "$user" || -z "$token" ]]; then
+    doc_fail "The Storage Box refuses the appliance's login." \
+      "No Storage Box, subaccount or API token is recorded on this Mac, so it cannot be given a new password here. In the Hetzner Console: reset the password of ${user:-the subaccount}, then put it in /etc/tmbox/cifs-creds on the appliance."
+    return 0
+  fi
+  TMBOX_HCLOUD_TOKEN="$token"
+
+  ui_item "The Storage Box refuses the login; giving the subaccount a new password…"
+  pw="$(hb_password)"
+  if ! sub="$(hb_subaccount_id "$box" "$user")" \
+     || ! hb_subaccount_set_password "$box" "$sub" "$pw"; then
+    doc_fail "The Storage Box refuses the appliance's login, and Hetzner did not accept a new password." \
+      "The full exchange is in ${TMBOX_LOG_FILE}."
+    return 0
+  fi
+  # This Mac's copy first: if the appliance step fails, the password Hetzner
+  # now has is still on record and the next --fix can hand it over.
+  kc_set subaccount-password "$pw" || true
+
+  local out
+  out="$(ssh_send_secret "$host" "$(storage_set_password_script)" "$pw" 2>/dev/null)" || out=""
+  if [[ "$out" != *DONE* ]]; then
+    doc_fail "The subaccount has a new password, but the appliance did not take it." \
+      "It is saved in $(kc_path subaccount-password). Run tmbox doctor --fix again."
+    return 0
+  fi
+
+  probe="$(ssh_run "$host" "$(storage_probe_script)" 2>/dev/null)" || probe=""
+  if [[ "$probe" == *OK* ]]; then
+    doc_pass "The Storage Box refused the old password; it has a new one and accepts it." \
+      "The mount takes it at its next reconnect. If writes are still stuck in a few minutes: tmbox restart"
+  else
+    doc_fail "The subaccount has a new password and the Storage Box still refuses it." \
+      "Ask Hetzner support whether ${user} is disabled. Then: tmbox restart"
+  fi
+}
+
+# doctor_check_kernel <host> <report> - will the next boot have ZFS? (#36)
+#
+# unattended-upgrades installs kernels without headers unless the headers
+# metapackage is there, and DKMS then skips them without a word. The appliance
+# carries on fine on the kernel it booted with and fails only at the next
+# reboot - which is usually the moment it is already in trouble.
+doctor_check_kernel() {
+  local host="$1" report="$2"
+  if [[ -z "$report" ]]; then
+    doc_warn "Could not read which kernel the appliance boots next."
+    return 0
+  fi
+  local next zfs headers dpkg
+  next="$(kv_field "$report" next)" || next=""
+  zfs="$(kv_field "$report" zfs)" || zfs=""
+  headers="$(kv_field "$report" headers)" || headers=""
+  dpkg="$(kv_field "$report" dpkg)" || dpkg=ok
+
+  if [[ "$zfs" == yes && "$headers" == yes && "$dpkg" == ok ]]; then
+    doc_pass "The next boot has ZFS (kernel ${next})."
+    return 0
+  fi
+
+  if (( DOCTOR_FIX )); then
+    doctor_fix_packages "$host"
+    return 0
+  fi
+
+  if [[ "$zfs" != yes ]]; then
+    doc_fail "The next reboot will come up without ZFS: kernel ${next:-unknown} has no ZFS module." \
+      "The pool would not import and the share would not come back. Fix: tmbox doctor --fix"
+  elif [[ "$headers" != yes ]]; then
+    doc_warn "Kernel updates will not get a ZFS module." \
+      "The kernel headers metapackage is not installed, so the next kernel update leaves the appliance without ZFS at the following reboot. Fix: tmbox doctor --fix"
+  else
+    doc_warn "A package installation on the appliance was interrupted." \
+      "Fix: tmbox doctor --fix, which finishes it"
+  fi
+}
+
+# doctor_fix_packages <host> - keyutils, headers, and ZFS for the next kernel
+#
+# One remote run for both checks that need it; the second caller finds the
+# work done. Building the module takes a few minutes on a CAX11.
+typeset -gi DOCTOR_PACKAGES_FIXED=0
+doctor_fix_packages() {
+  local host="$1" out
+  if (( DOCTOR_PACKAGES_FIXED )); then
+    return 0
+  fi
+  ui_item "Installing keyutils and the kernel headers, and building ZFS for the next kernel - this can take a few minutes…"
+  out="$(ssh_run "$host" "$(storage_packages_fix_script)" 2>/dev/null)" || out=""
+  case "$out" in
+    *DONE*)
+      DOCTOR_PACKAGES_FIXED=1
+      doc_pass "keyutils and the kernel headers are installed, and kernel ${out##* } has ZFS." ;;
+    *NOMODULE*)
+      doc_fail "The packages are installed, but ZFS did not build for kernel ${out##* }." \
+        "Do not reboot the appliance until this is fixed. On the appliance: dkms status; dkms autoinstall -k ${out##* }"
+      return 1 ;;
+    *)
+      doc_fail "Could not install the missing packages on the appliance." \
+        "On the appliance: dpkg --configure -a; apt-get install keyutils linux-headers-\$(dpkg --print-architecture)"
+      return 1 ;;
+  esac
 }
 
 # --- 4. Time Machine's own state --------------------------------------------
@@ -710,7 +958,26 @@ doctor_check_timemachine() {
   elif [[ -z "$latest" ]]; then
     doc_warn "No backup to the appliance has completed yet."
   else
+    doctor_check_backup_age "$latest"
+  fi
+}
+
+# doctor_check_backup_age <path> - a last backup that is old is a fault (#35)
+#
+# It was reported as a pass at ten days old, on the day Time Machine itself
+# said "No Backups for 10 Days". Two days is a warning - a Mac can be off for a
+# weekend - and seven a failure, three days before Time Machine says anything.
+typeset -gi DOCTOR_BACKUP_WARN_SECS=$(( 2 * 86400 ))
+typeset -gi DOCTOR_BACKUP_FAIL_SECS=$(( 7 * 86400 ))
+doctor_check_backup_age() {
+  local latest="$1" age
+  age="$(status_backup_seconds "$latest")" || age=""
+  if [[ "$age" != <-> ]] || (( age < DOCTOR_BACKUP_WARN_SECS )); then
     doc_pass "Last backup: $(status_backup_age "$latest")"
+  elif (( age < DOCTOR_BACKUP_FAIL_SECS )); then
+    doc_warn "Last backup: $(status_backup_age "$latest")"       "If this Mac has been on and connected, the checks above say what is in the way."
+  else
+    doc_fail "Last backup: $(status_backup_age "$latest")"       "Backups have stopped. If nothing above failed, start one and watch it: sudo tmutil startbackup --block --destination $(state_get destination_id)"
   fi
 }
 

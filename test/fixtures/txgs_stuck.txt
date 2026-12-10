@@ -1,0 +1,4 @@
+txg      birth            state ndirty       nread        nwritten     reads    writes   otime        qtime        wtime        stime       
+970875   5000000000000    S     0            0            1048576      0        12       5120058240   3520         44880        0           
+970876   5005120000000    Q     0            0            0            0        0        5119924840   4120         0            0           
+970877   5010240000000    O     4194304      0            0            0        0        0            0            0            0           
