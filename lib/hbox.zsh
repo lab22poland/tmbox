@@ -248,6 +248,41 @@ hb_subaccount_create() {
 
 hb_subaccount_list() { hb GET "/storage_boxes/${1}/subaccounts" }
 
+# hb_subaccount_id <box-id> <username> - the subaccount's numeric id, or status 1
+#
+# Unlike the setup path, this never dies: doctor calls it, and a doctor that
+# exits halfway through its checks hides the ones it did not reach.
+hb_subaccount_id() {
+  hb GET "/storage_boxes/${1}/subaccounts" || return 1
+  print -r -- "$HTTP_BODY" | jq -er --arg u "$2" \
+    '.subaccounts[] | select(.username == $u) | .id // empty' 2>/dev/null
+}
+
+# hb_subaccount_set_password <box-id> <subaccount-id> <password> [timeout]
+#
+# Hetzner calls it a reset, but the password is ours: the endpoint takes the
+# new value rather than inventing one. Waits for the action, because the old
+# password keeps working until it has finished. Status 1 on any failure,
+# without dying, for the same reason as above.
+hb_subaccount_set_password() {
+  local box="$1" sub="$2" pw="$3"
+  local -i timeout="${4:-300}" waited=0 interval=5
+  hb POST "/storage_boxes/${box}/subaccounts/${sub}/actions/reset_subaccount_password" \
+    "$(jq -n --arg p "$pw" '{password: $p}')" || return 1
+  local id; id="$(json_get '.action.id' "$HTTP_BODY")"
+  [[ -n "$id" ]] || return 1
+  while (( waited < timeout )); do
+    hb GET "/storage_boxes/actions/${id}" || return 1
+    case "$(json_get '.action.status' "$HTTP_BODY")" in
+      success) return 0 ;;
+      error)   return 1 ;;
+    esac
+    sleep $interval
+    (( waited += interval ))
+  done
+  return 1
+}
+
 # hb_count - how many Storage Boxes exist, for the teardown audit
 hb_count() {
   hb GET "/storage_boxes" || return 1

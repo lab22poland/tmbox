@@ -6,6 +6,19 @@ All notable changes to tmbox are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `tmbox restart` reboots an appliance that is stuck and unlocks it. When the reboot hangs on writes the Storage Box will not take - measured: it does - it resets the server through the Hetzner API. It asks first, because whatever the appliance had not yet written is lost ([#35](https://github.com/lab22poland/tmbox/issues/35)).
+- `doctor` checks that writes still reach the Storage Box, read from the age of the pool's open transaction group, which ZFS replaces every five seconds even when idle; that the connection to the Storage Box is up and goes to the host its name points to now; and that the appliance can follow the box to a new host. When Hetzner moved a Storage Box, the appliance went on connecting to the old host for ten days, no write reached the box, and every check stayed green because the pool still said ONLINE and Samba answered from cache ([#35](https://github.com/lab22poland/tmbox/issues/35)).
+- `doctor` checks that the kernel the appliance boots next has a ZFS module, and that kernel updates will bring one ([#36](https://github.com/lab22poland/tmbox/issues/36)).
+- `doctor --fix` installs `keyutils` and the kernel headers metapackage on appliances built earlier, finishes an interrupted package installation, builds ZFS for the next kernel, and, if the Storage Box refuses the appliance's login, gives the subaccount a new password through the API ([#35](https://github.com/lab22poland/tmbox/issues/35), [#36](https://github.com/lab22poland/tmbox/issues/36)).
+
+### Fixed
+
+- The appliance could not follow its Storage Box to a new host. The kernel re-resolves the box's name on reconnect only through the `dns_resolver` upcall, which needs `keyutils`; `cifs-utils` only recommends it, and Hetzner's Debian image does not install recommendations. Setup now installs it ([#35](https://github.com/lab22poland/tmbox/issues/35)).
+- The first reboot after the first kernel update came up without ZFS, so the pool did not import. Setup installed headers only for the kernel it ran on, and DKMS skipped every later kernel without a word. Setup now installs the headers metapackage, so each kernel update brings its headers and its ZFS module ([#36](https://github.com/lab22poland/tmbox/issues/36)).
+- `doctor` reported a last backup ten days old as a pass, on the day Time Machine said "No Backups for 10 Days". It now warns at two days and fails at seven ([#35](https://github.com/lab22poland/tmbox/issues/35)).
+
 ## [0.2.2] - 2026-10-16
 
 ### Changed

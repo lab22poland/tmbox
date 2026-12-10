@@ -49,6 +49,7 @@ typeset -ga LIBS=(
   lib/transport.zsh
   lib/hcloud.zsh
   lib/hbox.zsh
+  lib/storage.zsh
   lib/preflight.zsh
   lib/uplink.zsh
 )
@@ -60,6 +61,7 @@ typeset -ga CMDS=(
   cmd/tunnel.zsh
   cmd/transport.zsh
   cmd/unlock.zsh
+  cmd/restart.zsh
   cmd/destroy.zsh
   cmd/limit.zsh
   cmd/firewall.zsh

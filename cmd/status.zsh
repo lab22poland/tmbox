@@ -66,6 +66,15 @@ status_backup() {
   fi
 }
 
+# status_backup_seconds <path> - how long ago that backup was taken, or status 1
+status_backup_seconds() {
+  local stamp="${${1:t}%%.*}" taken
+  [[ "$stamp" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}$ ]] || return 1
+  taken="$(date -j -f '%Y-%m-%d-%H%M%S' "$stamp" '+%s' 2>/dev/null)" || return 1
+  [[ "$taken" == <-> ]] || return 1
+  print -rn -- $(( $(date '+%s') - taken ))
+}
+
 # status_backup_age <path> - "2026-09-19 07:38 (3 hours ago)"
 #
 # The timestamp is in the path rather than in the file's metadata, because the

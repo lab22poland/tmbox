@@ -201,8 +201,13 @@ tunnel daemon, whether Samba actually answers through the tunnel (it sends a
 real SMB2 negotiate, not just a TCP connect), whether the tunnel has been
 dropping and restarting, whether the firewall still allows this Mac's current
 public address, whether the appliance is locked, the ZFS pool's health, the
-Storage Box mount, the loop device, Samba, free space, stale Samba sessions,
-whether the upload limit is in force, the Time Machine destination, Time Machine encryption and the last backup.
+Storage Box mount, the loop device, whether writes still reach the Storage Box,
+whether the connection to the Storage Box is up and to the host its name points
+to now, whether the appliance could follow the Storage Box to a new host,
+whether the kernel the appliance boots next has ZFS, Samba, free space, stale
+Samba sessions, whether the upload limit is in force, the Time Machine
+destination, Time Machine encryption and the last backup - a warning when it is
+two days old, a failure at seven, three days before Time Machine says anything.
 With WireGuard or Tailscale it checks that transport instead of the SSH tunnel
 - for Tailscale also whether it is on, on the right tailnet, connected directly
 or through a relay, and whether the appliance's key is about to expire - and a
@@ -214,7 +219,13 @@ sessions by restarting Samba, restarts a tunnel that is down, turns SMB
 multichannel off on an appliance built before 0.1.3 - only while no backup is
 running, since that restarts Samba too - re-applies an upload limit that is
 recorded but not in force, lets this Mac's new tailnet address through the
-appliance's guard, and removes a stale route to the appliance.
+appliance's guard, and removes a stale route to the appliance. On the
+appliance it installs what lets the connection to the Storage Box follow the
+box to a new host (`keyutils`) and what gives every kernel update a ZFS module
+(the kernel headers metapackage), finishes an interrupted package installation,
+and builds ZFS for the next kernel if it is missing. If the Storage Box refuses
+the appliance's login, it gives the subaccount a new password through the API
+and hands it to the appliance.
 Everything else is reported with the command that would fix it.
 
 Exit status, so it can run from cron or a monitoring job:
@@ -235,6 +246,16 @@ never into a file on the appliance. It then reports whether Samba came back.
 Exit status: 0 unlocked or already unlocked, 3 no appliance recorded, 4 the
 appliance did not answer, 5 the passphrase was not accepted, 6 no passphrase
 available.
+
+**`tmbox restart [--yes]`** reboots an appliance that is stuck - `tmbox
+doctor` says writes no longer reach the Storage Box, or the appliance does not
+answer - and unlocks it. A write the Storage Box cannot take waits rather than
+fails, and a reboot can hang on it, so when the appliance is still up after
+three minutes tmbox resets the server through the Hetzner API. It asks first:
+whatever the appliance had not yet written to the Storage Box is lost, while
+backups that completed before it got stuck are not affected. Exit status: 0
+restarted and unlocked, 3 no appliance recorded, 4 it did not come back, 5 it
+could not be reset; otherwise that of `tmbox unlock`.
 
 **`tmbox limit [Mbit/s | auto | off]`** caps how much of this connection's
 upload a backup may take. Time Machine sends as fast as the line allows, and on
@@ -399,6 +420,13 @@ Read these before you trust it with your only backup.
   backups stop. Run `tmbox doctor --fix` to re-pin it; that needs the Hetzner
   API token this Mac saved during setup. On a connection whose address changes
   often, `tmbox firewall any` (or `--admin-cidr any` at setup) removes the pin.
+- **A Storage Box that moves takes the backups with it, on appliances built
+  by tmbox 0.2.2 or earlier.** Hetzner can move a Storage Box to another host;
+  the appliance's connection to it can follow only with `keyutils` installed,
+  which setup did not install until after 0.2.2. Without it the appliance keeps
+  connecting to the old host and every write waits, while the pool still says
+  ONLINE. Run `tmbox doctor --fix` once to install it. If it has already
+  happened, `tmbox doctor` says so, and `tmbox restart` recovers.
 - **macOS 26 or later only, and one server type.** The appliance is always a
   Hetzner CAX11 (Arm64) running Debian 13.
 

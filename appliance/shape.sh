@@ -206,7 +206,7 @@ WantedBy=multi-user.target"
 show() {
   local dev active="off" dropped=0 line
   dev="$(match_dev)"
-  if [ -n "$dev" ] && tc filter show dev "$dev" parent ffff: 2>/dev/null | grep -qi "redirect to device $IFB"; then
+  if [ -n "$dev" ] && grep -qi "redirect to device $IFB" <<<"$(tc filter show dev "$dev" parent ffff: 2>/dev/null)"; then
     line="$(tc -s qdisc show dev "$IFB" 2>/dev/null || true)"
     active="$(printf '%s\n' "$line" | sed -n 's/.* bandwidth \([0-9][0-9]*\)\([KMG]*\)bit.*/\1 \2/p' | head -1 \
       | awk '{ m = 1; if ($2 == "Mbit" || $2 == "M") m = 1000; else if ($2 == "Gbit" || $2 == "G") m = 1000000; print $1 * m }')"
