@@ -39,10 +39,10 @@ if (( ! ${+TMBOX_BUNDLED} )); then
   # build would disagree with.
   [[ -f "$TMBOX_ROOT/VERSION" ]] && TMBOX_VERSION="$(cat -- "$TMBOX_ROOT/VERSION")"
   local _f
-  for _f in answers log ui json http state secrets sshx macos transport hcloud hbox preflight uplink; do
+  for _f in answers log ui json http state secrets sshx macos transport hcloud hbox storage preflight uplink; do
     source "$TMBOX_ROOT/lib/${_f}.zsh"
   done
-  for _f in setup status doctor tunnel transport unlock destroy limit firewall; do
+  for _f in setup status doctor tunnel transport unlock restart destroy limit firewall; do
     [[ -f "$TMBOX_ROOT/cmd/${_f}.zsh" ]] && source "$TMBOX_ROOT/cmd/${_f}.zsh"
   done
 fi
@@ -71,6 +71,7 @@ COMMANDS
     tunnel           start | stop | status - the tunnel carrying SMB
     transport        [ssh | wireguard | tailscale] - how backups reach the appliance
     unlock           Send the ZFS key so the appliance can serve the share
+    restart          Reboot a stuck appliance, by force if need be, then unlock it
     limit            [Mbit/s | auto | off] - cap how much upload backups take
     firewall         [any | pin] - who may reach the appliance's SSH
     destroy          Tear down, in the right order, then audit against the API
@@ -227,6 +228,7 @@ tmbox_main() {
     tunnel)  cmd_tunnel  "${shift_args[@]}" ;;
     transport) cmd_transport "${shift_args[@]}" ;;
     unlock)  cmd_unlock  "${shift_args[@]}" ;;
+    restart) cmd_restart "${shift_args[@]}" ;;
     limit)   cmd_limit   "${shift_args[@]}" ;;
     firewall) cmd_firewall "${shift_args[@]}" ;;
     destroy)
