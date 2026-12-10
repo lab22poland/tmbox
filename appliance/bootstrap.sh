@@ -65,7 +65,9 @@ fi
 
 phase_packages() {
   if command -v zpool >/dev/null 2>&1 && command -v smbd >/dev/null 2>&1 \
-     && command -v mount.cifs >/dev/null 2>&1; then
+     && command -v mount.cifs >/dev/null 2>&1 && command -v request-key >/dev/null 2>&1 \
+     && [ "$(dpkg-query -W -f='${Status}' "linux-headers-$(dpkg --print-architecture)" 2>/dev/null)" \
+          = "install ok installed" ]; then
     say "packages already installed"
     return 0
   fi
@@ -101,11 +103,27 @@ phase_packages() {
   apt-get $APT_OPTS update -qq
   # Headers for the *running* kernel: DKMS will happily build against a
   # different one, and the module then silently does not load.
+  #
+  # And the headers metapackage, for every kernel after this one (#36).
+  # unattended-upgrades installs new kernels; without headers for them DKMS
+  # has nothing to build against and skips them without a word, so the first
+  # reboot after the first kernel update came up with no ZFS module and no
+  # pool. The metapackage follows linux-image-<arch>, so each new kernel
+  # brings its headers and DKMS builds the module for it at install time.
+  #
+  # keyutils, because the kernel's CIFS client re-resolves the Storage Box's
+  # name on reconnect only through the dns_resolver key upcall, which runs
+  # request-key and key.dns_resolver from this package (#35). Without them the
+  # lookup fails and the client keeps the old address: when Hetzner moved a
+  # Storage Box to another host, the mount went on reconnecting to the old
+  # one, which refused the login, and the hard mount held every write for ten
+  # days. cifs-utils only recommends keyutils, and Hetzner's Debian image
+  # sets APT::Install-Recommends "false", so it has to be named here.
   apt-get $APT_OPTS install -y -qq \
-    "linux-headers-$(uname -r)" \
+    "linux-headers-$(uname -r)" "linux-headers-$(dpkg --print-architecture)" \
     zfsutils-linux zfs-dkms \
     samba samba-common-bin samba-vfs-modules \
-    cifs-utils acl attr jq curl >/dev/null
+    cifs-utils keyutils acl attr jq curl >/dev/null
 
   say "packages installed"
 }
